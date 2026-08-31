@@ -1,0 +1,5 @@
+kiro-cli login --use-device-flow
+WARN: provider auth missing
+ERROR: rate limited by upstream provider
+command: kiro --help
+result: command exists
