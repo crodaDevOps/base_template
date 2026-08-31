@@ -260,7 +260,7 @@ fn cmd_start(
 ) -> Result<()> {
     let conn = open_db(db_path)?;
 
-    let task_id = db::create_task(&conn, &title, description.as_deref(), "user")?;
+    let task_id = db::create_task(&conn, &title, description.as_deref(), "user", None, None)?;
 
     println!("✔ Task created");
     println!("  ID    : {}", task_id);
@@ -817,7 +817,7 @@ mod tests {
     #[test]
     fn test_create_and_show_task() {
         let (_file, conn) = tmp_db();
-        let id = db::create_task(&conn, "Test task", Some("desc"), "user").unwrap();
+        let id = db::create_task(&conn, "Test task", Some("desc"), "user", None, None).unwrap();
         let task = db::get_task(&conn, &id).unwrap().unwrap();
         assert_eq!(task.title, "Test task");
         assert_eq!(task.status, models::TaskStatus::Proposed);
@@ -837,6 +837,8 @@ mod tests {
             branch: None,
             parent_task_id: None,
             current_step_id: None,
+            device_id: None,
+            environment: None,
         };
         let md = export_markdown(&task, &[], &[]);
         assert!(md.contains("# Task: Hello"));
@@ -857,6 +859,8 @@ mod tests {
             branch: None,
             parent_task_id: None,
             current_step_id: None,
+            device_id: None,
+            environment: None,
         };
         let json_str = export_json(&task, &[], &[]).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
@@ -869,7 +873,7 @@ mod tests {
         let file = NamedTempFile::new().unwrap();
         let db_path = file.path().to_path_buf();
         let conn = schema::init_database(&db_path).unwrap();
-        let id = db::create_task(&conn, "T", None, "user").unwrap();
+        let id = db::create_task(&conn, "T", None, "user", None, None).unwrap();
         drop(conn);
 
         // Task is 'proposed', not 'awaiting_approval' — should bail
@@ -884,7 +888,7 @@ mod tests {
         let file = NamedTempFile::new().unwrap();
         let db_path = file.path().to_path_buf();
         let conn = schema::init_database(&db_path).unwrap();
-        let id = db::create_task(&conn, "T", None, "user").unwrap();
+        let id = db::create_task(&conn, "T", None, "user", None, None).unwrap();
         drop(conn);
 
         let result = cmd_pause(&db_path, &id, None);

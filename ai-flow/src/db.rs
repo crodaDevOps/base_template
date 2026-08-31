@@ -11,16 +11,31 @@ pub fn create_task(
     title: &str,
     description: Option<&str>,
     created_by: &str,
+    device_id: Option<&str>,
+    environment: Option<&str>,
 ) -> Result<String> {
     let id = generate_task_id();
     let now = chrono::Utc::now();
     
-    conn.execute(
+conn.execute(
         r#"
-        INSERT INTO tasks (id, title, description, status, created_at, updated_at, created_by)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        INSERT INTO tasks (id, title, description, status, created_at, updated_at, created_by, repository, branch, parent_task_id, device_id, environment)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
         "#,
-        (&id, title, description, "proposed", now.to_rfc3339(), now.to_rfc3339(), created_by),
+        (
+            &id,
+            title,
+            description,
+            "proposed",
+            now.to_rfc3339(),
+            now.to_rfc3339(),
+            created_by,
+            None::<String>, // repository
+            None::<String>, // branch
+            None::<String>, // parent_task_id
+            device_id,
+            environment,
+        ),
     )?;
     
     // Log the task creation event
@@ -186,6 +201,8 @@ pub fn get_task(conn: &rusqlite::Connection, task_id: &str) -> Result<Option<Tas
             branch: row.get::<_, Option<String>>(8)?,
             parent_task_id: row.get::<_, Option<String>>(9)?,
             current_step_id: row.get::<_, Option<String>>(10)?,
+            device_id: row.get::<_, Option<String>>(11)?,
+            environment: row.get::<_, Option<String>>(12)?,
         };
         Ok(Some(task))
     } else {

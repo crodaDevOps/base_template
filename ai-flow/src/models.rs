@@ -106,6 +106,8 @@ pub struct Task {
     pub branch: Option<String>,
     pub parent_task_id: Option<String>,
     pub current_step_id: Option<String>,
+    pub device_id: Option<String>,
+    pub environment: Option<String>,
 }
 
 /// Step record from the database

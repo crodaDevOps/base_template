@@ -143,9 +143,41 @@ pub struct StoredArtifact {
     pub size: u64,
 }
 
-/// Write `content` to `artifact_dir/task_id/step_id/<filename>` and record it
-/// in the database.  Returns the path and checksum.
-pub fn store_artifact(
+/// Content-addressable lookup: given a SHA256 hash, find existing artifact or return None.
+/// This enables dedup across tasks/steps/devices (refind-style).
+pub fn find_artifact_by_hash(
+    conn: &Connection,
+    task_id: &str,
+    _step_id: Option<&str>,
+    sha256: &str,
+) -> Result<Option<StoredArtifact>> {
+    let mut stmt = conn.prepare(
+        r#"
+        SELECT id, task_id, step_id, path, sha256, size, created_at
+        FROM artifacts
+        WHERE task_id = ?1 AND sha256 = ?2
+        "#,
+    )?;
+
+    let mut rows = stmt.query([task_id, sha256])?;
+
+    if let Some(row) = rows.next()? {
+        let path: String = row.get(3)?;
+        Ok(Some(StoredArtifact {
+            path: PathBuf::from(path),
+            sha256: row.get(4)?,
+            size: row.get(5)?,
+        }))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Write `content` to the artifact store using content-addressable storage.
+/// If content with the same SHA256 already exists (in any task/step), 
+/// the existing path is returned (deduplication).
+/// Otherwise, stores at `artifact_dir/task_id/step_id/<filename>`.
+pub fn store_artifact_content_addr(
     conn: &Connection,
     artifact_dir: &Path,
     task_id: &str,
@@ -154,6 +186,19 @@ pub fn store_artifact(
     content: &[u8],
 ) -> Result<StoredArtifact> {
     use sha2::{Digest, Sha256};
+
+    // Compute SHA-256 hash of content first
+    let mut hasher = Sha256::new();
+    hasher.update(content);
+    let hash = hex::encode(hasher.finalize());
+
+    let size = content.len() as u64;
+
+    // Check if this content already exists (content-addressable lookup)
+    if let Some(existing) = find_artifact_by_hash(conn, task_id, step_id, &hash)? {
+        // Content already exists - return the existing artifact
+        return Ok(existing);
+    }
 
     // Build directory path
     let dir = match step_id {
@@ -167,12 +212,6 @@ pub fn store_artifact(
     std::fs::write(&path, content)
         .with_context(|| format!("Writing artifact {:?}", path))?;
 
-    // Compute SHA-256
-    let mut hasher = Sha256::new();
-    hasher.update(content);
-    let hash = hex::encode(hasher.finalize());
-
-    let size = content.len() as u64;
     let now = chrono::Utc::now();
 
     conn.execute(
@@ -525,9 +564,9 @@ impl WorkflowController {
                     .map_err(ControllerError::Database)?;
                 }
 
-                // Store Kiro's raw output as an artifact
+                // Store Kiro's raw output as an artifact (content-addressable for dedup)
                 let raw = serde_json::to_string_pretty(&plan).unwrap_or_default();
-                let _ = store_artifact(
+                let _ = store_artifact_content_addr(
                     conn,
                     &self.config.artifact_dir,
                     &task.id,
@@ -735,7 +774,7 @@ impl WorkflowController {
 
         // Store Kilo's output as an artifact
         let kilo_json = serde_json::to_string_pretty(&exec_output).unwrap_or_default();
-        let artifact = store_artifact(
+        let artifact = store_artifact_content_addr(
             conn,
             &self.config.artifact_dir,
             &task.id,
@@ -775,7 +814,7 @@ impl WorkflowController {
         // Store validation report
         let validation_json =
             serde_json::to_string_pretty(&validation_result).unwrap_or_default();
-        if let Ok(va) = store_artifact(
+        if let Ok(va) = store_artifact_content_addr(
             conn,
             &self.config.artifact_dir,
             &task.id,
@@ -1241,6 +1280,8 @@ mod tests {
             branch: None,
             parent_task_id: None,
             current_step_id: None,
+            device_id: None,
+            environment: None,
         };
         let step = Step {
             id: "STEP-001".into(),
@@ -1272,7 +1313,7 @@ mod tests {
         let config = make_config(&tmp);
         let ctrl = WorkflowController::new(config);
 
-        let task_id = db::create_task(&conn, "Integration test", None, "test_user").unwrap();
+        let task_id = db::create_task(&conn, "Integration test", None, "test_user", None, None).unwrap();
 
         // proposed → planned is allowed
         ctrl.transition_task(
@@ -1301,7 +1342,7 @@ mod tests {
         let config = make_config(&tmp);
         let ctrl = WorkflowController::new(config);
 
-        let task_id = db::create_task(&conn, "Invalid transition test", None, "test_user").unwrap();
+        let task_id = db::create_task(&conn, "Invalid transition test", None, "test_user", None, None).unwrap();
 
         // proposed → completed is NOT allowed
         let result = ctrl.transition_task(
@@ -1327,10 +1368,10 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let conn = setup_db(&tmp);
 
-        let task_id = db::create_task(&conn, "Artifact test", None, "test_user").unwrap();
+        let task_id = db::create_task(&conn, "Artifact test", None, "test_user", None, None).unwrap();
 
         let content = b"hello artifact";
-        let artifact = store_artifact(
+        let artifact = store_artifact_content_addr(
             &conn,
             tmp.path(),
             &task_id,
@@ -1353,7 +1394,7 @@ mod tests {
         let config = make_config(&tmp);
         let ctrl = WorkflowController::new(config);
 
-        let task_id = db::create_task(&conn, "No steps task", None, "user").unwrap();
+        let task_id = db::create_task(&conn, "No steps task", None, "user", None, None).unwrap();
 
         // Move to planned/running so tick can proceed
         db::update_task_status(&conn, &task_id, TaskStatus::Running).unwrap();
@@ -1378,7 +1419,7 @@ mod tests {
         let config = make_config(&tmp);
         let ctrl = WorkflowController::new(config).with_approval_gate(RejectAll);
 
-        let task_id = db::create_task(&conn, "Approval test", None, "user").unwrap();
+        let task_id = db::create_task(&conn, "Approval test", None, "user", None, None).unwrap();
         db::update_task_status(&conn, &task_id, TaskStatus::Planned).unwrap();
         db::create_step(
             &conn,

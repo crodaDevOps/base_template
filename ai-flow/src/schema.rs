@@ -9,7 +9,7 @@ use std::path::Path;
 pub fn init_database(db_path: &Path) -> Result<Connection> {
     let conn = Connection::open(db_path)?;
     
-    // Create tasks table
+// Create tasks table
     conn.execute(
         r#"
         CREATE TABLE IF NOT EXISTS tasks (
@@ -24,6 +24,8 @@ pub fn init_database(db_path: &Path) -> Result<Connection> {
             branch TEXT,
             parent_task_id TEXT,
             current_step_id TEXT,
+            device_id TEXT,
+            environment TEXT,
             FOREIGN KEY (parent_task_id) REFERENCES tasks(id)
         )
         "#,
